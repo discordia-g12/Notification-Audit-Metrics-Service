@@ -8,7 +8,7 @@
 La historia 61 exige un registro histórico inmutable de las acciones de moderación de cada servidor (miembros,
 roles, canales, categorías, configuración, invitaciones y mensajes borrados por moderadores), visible solo para
 el dueño y quienes moderan. Las acciones ocurren en Server-Roles y en Chat. Se apoya en el
-[patrón Outbox](https://github.com/discordia-g12/org-docs/blob/main/docs/architecture/decisions/0004-asynchronous-communication-and-outbox-pattern.md).
+[patrón Outbox](https://github.com/discordia-g12/discordia-orchestrator/blob/develop/docs/adr/0004-asynchronous-communication-and-outbox-pattern.md).
 
 ## Decisión
 

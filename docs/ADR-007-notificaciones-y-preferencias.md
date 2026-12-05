@@ -9,7 +9,7 @@ La historia "Responder en un hilo" pide avisar a quienes participan según sus p
 notificaciones (silenciar, preferencias, push) tenía que sumarse sin rehacer el esquema. Chat sabe quién
 participa pero no a quién le interesa; el tiempo real vive en Chat; el nodo realtime es chico (96 MB de heap).
 Contrato entre servicios:
-[ADR 0017](https://github.com/discordia-g12/org-docs/blob/main/docs/architecture/decisions/0017-notificaciones-in-app.md).
+[ADR 0017](https://github.com/discordia-g12/discordia-orchestrator/blob/develop/docs/adr/0017-notificaciones-in-app.md).
 
 ## Decisión
 

@@ -1,7 +1,7 @@
 # Notification-Audit-Metrics-Service
 
 Notificaciones (bandeja, preferencias y push), auditoría, métricas y estado de la plataforma de Discordia.
-Cómo encaja con el resto: [arquitectura del sistema](https://github.com/discordia-g12/org-docs/blob/main/docs/architecture/system_architecture.md).
+Cómo encaja con el resto: [arquitectura del sistema](https://github.com/discordia-g12/discordia-orchestrator/blob/develop/docs/ARQUITECTURA.md).
 
 ## Stack
 
