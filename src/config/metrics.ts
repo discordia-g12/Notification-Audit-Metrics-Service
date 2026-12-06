@@ -16,7 +16,7 @@ export const METRICS_DEFAULTS = {
   coreServiceUrl: 'http://localhost:8002',
 } as const;
 
-function parseBaseUrl(name: string, value: string | undefined, fallback: string): string {
+export function parseBaseUrl(name: string, value: string | undefined, fallback: string): string {
   // docker compose pasa "" cuando la variable está declarada pero vacía: se trata como no definida.
   const raw = value?.trim() || fallback;
   let url: URL;
@@ -39,4 +39,11 @@ export function loadMetricsConfig(env: Env = process.env): MetricsConfig {
     chatEngineUrl: parseBaseUrl('CHAT_ENGINE_URL', env.CHAT_ENGINE_URL, METRICS_DEFAULTS.chatEngineUrl),
     coreServiceUrl: parseBaseUrl('CORE_SERVICE_URL', env.CORE_SERVICE_URL, METRICS_DEFAULTS.coreServiceUrl),
   };
+}
+
+/** Base de Auth-User (cuenta del usuario para los expedientes del backoffice), sin barra final. */
+export const AUTH_SERVICE_DEFAULT_URL = 'http://localhost:8001';
+
+export function loadAuthServiceUrl(env: Env = process.env): string {
+  return parseBaseUrl('AUTH_SERVICE_URL', env.AUTH_SERVICE_URL, AUTH_SERVICE_DEFAULT_URL);
 }

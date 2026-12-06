@@ -161,6 +161,169 @@ paths:
         '400': { $ref: '#/components/responses/BadRequest' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+  /api/v1/admin/cases/users/{userId}:
+    get:
+      summary: Expediente de investigación de un usuario (staff, ADR-009)
+      description: |
+        Junta la cuenta (Auth-User), sus servidores (Server-Roles), su actividad en el período (Chat) y las sanciones
+        que recibió en cualquier servidor (registro de auditoría). Un alias se resuelve al id canónico. Si una fuente
+        falla, esa parte va en `null` y `partial: true`. Incluye los reportes que recibió (ADR-010).
+      security: [{ bearer: [] }]
+      parameters:
+        - name: userId
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 255 }
+        - name: days
+          in: query
+          description: Período de la actividad (últimos N días).
+          schema: { type: integer, minimum: 1, maximum: 366, default: 30 }
+      responses:
+        '200':
+          description: El expediente
+          headers:
+            Cache-Control: { schema: { const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UserCaseFile' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/admin/cases/servers/{serverId}:
+    get:
+      summary: Expediente de investigación de un servidor (staff, ADR-009)
+      description: |
+        Junta el servidor (Server-Roles), su actividad en el período (la de las métricas del servidor) y la moderación
+        hecha en él. `503` si Server-Roles no responde (sin el servidor no hay expediente); si falla otra fuente, esa
+        parte va en `null` y `partial: true`.
+      security: [{ bearer: [] }]
+      parameters:
+        - name: serverId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: days
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 366, default: 30 }
+      responses:
+        '200':
+          description: El expediente
+          headers:
+            Cache-Control: { schema: { const: no-store } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ServerCaseFile' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+  /api/v1/servers/{serverId}/reports:
+    post:
+      summary: Reportar un mensaje o a un usuario del servidor (HU 62, ADR-010)
+      description: |
+        Cualquier miembro. Los moderadores del servidor reciben un aviso con motivo `report`. `409` si ya tiene un
+        reporte pendiente sobre el mismo mensaje o usuario (CA 2). Un mensaje que no ve, de un DM o borrado da `404`.
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: serverId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetType, reason]
+              properties:
+                targetType: { type: string, enum: [message, user] }
+                messageId: { type: string, description: Con targetType message }
+                userId: { type: string, description: Con targetType user }
+                reason: { type: string, minLength: 1, maxLength: 500 }
+      responses:
+        '201':
+          description: Reporte creado, pendiente de revisión
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  id: { type: string, format: uuid }
+                  serverId: { type: string, format: uuid }
+                  targetType: { type: string, enum: [message, user] }
+                  targetUserId: { type: string }
+                  messageId: { type: [string, 'null'] }
+                  reason: { type: string }
+                  status: { const: pending }
+                  createdAt: { type: string, format: date-time }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409': { $ref: '#/components/responses/Problem' }
+        '429':
+          description: Demasiados reportes seguidos (10 cada 10 minutos por persona y servidor)
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503': { $ref: '#/components/responses/Problem' }
+    get:
+      summary: Cola de reportes del servidor (moderadores; no incluye los reportes sobre quien la pide)
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: serverId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: status, in: query, schema: { type: string, enum: [pending, resolved, dismissed, all], default: pending } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+        - { name: before, in: query, description: Id del último reporte de la página anterior, schema: { type: string } }
+      responses:
+        '200':
+          description: Del más nuevo al más viejo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Report' } }
+                  pendingCount: { type: integer }
+                  nextCursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+  /api/v1/servers/{serverId}/reports/{reportId}:
+    patch:
+      summary: Revisar un reporte (moderadores)
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: serverId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: reportId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              properties:
+                status: { type: string, enum: [resolved, dismissed] }
+                note: { type: string, maxLength: 500 }
+      responses:
+        '200':
+          description: El reporte revisado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Report' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/Problem' }
+        '409':
+          description: Ya estaba revisado
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
   /api/v1/servers/{serverId}/metrics:
     get:
       summary: Métricas de actividad de un servidor, en JSON o CSV (ADR-06)
@@ -459,6 +622,143 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
 
   schemas:
+    ModerationHistory:
+      type: object
+      description: Acciones de moderación (ban, unban, expulsión, silencio, mensaje borrado), las 50 más recientes.
+      required: [summary, items, hasMore]
+      properties:
+        summary:
+          type: object
+          required: [bans, kicks, mutes, deletedMessages]
+          properties:
+            bans: { type: integer }
+            kicks: { type: integer }
+            mutes: { type: integer }
+            deletedMessages: { type: integer }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, serverId, action, actorId, createdAt]
+            properties:
+              id: { type: string }
+              serverId: { type: string, format: uuid }
+              action:
+                type: string
+                enum: [MEMBER_BAN_ADD, MEMBER_BAN_REMOVE, MEMBER_KICK, MEMBER_MUTE, MEMBER_UNMUTE, MESSAGE_DELETE]
+              actorId: { type: string }
+              targetId: { type: [string, 'null'] }
+              reason: { type: [string, 'null'] }
+              createdAt: { type: string, format: date-time }
+        hasMore: { type: boolean }
+    Report:
+      type: object
+      required: [id, serverId, reporterId, targetType, targetUserId, message, reason, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        serverId: { type: string, format: uuid }
+        reporterId: { type: string }
+        targetType: { type: string, enum: [message, user] }
+        targetUserId: { type: string, description: El autor del mensaje o el usuario reportado }
+        message:
+          type: [object, 'null']
+          description: Copia del mensaje al reportarlo (null si se reportó a un usuario).
+          properties:
+            id: { type: string }
+            channelId: { type: string }
+            threadId: { type: [string, 'null'] }
+            content: { type: string }
+            attachmentCount: { type: integer }
+            createdAt: { type: [string, 'null'], format: date-time }
+        reason: { type: string, maxLength: 500 }
+        status: { type: string, enum: [pending, resolved, dismissed] }
+        reviewedBy: { type: [string, 'null'] }
+        reviewedAt: { type: [string, 'null'], format: date-time }
+        reviewNote: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+    CaseReports:
+      type: [object, 'null']
+      description: Reportes recibidos (usuario) o del servidor; null si no se pudieron leer.
+      properties:
+        summary:
+          type: object
+          properties:
+            total: { type: integer }
+            pending: { type: integer }
+        items: { type: array, items: { $ref: '#/components/schemas/Report' } }
+        hasMore: { type: boolean }
+    UserCaseFile:
+      type: object
+      required: [userId, generatedAt, partial, account, servers, activity, moderation, reports]
+      properties:
+        userId: { type: string }
+        generatedAt: { type: string, format: date-time }
+        partial: { type: boolean }
+        account:
+          type: [object, 'null']
+          properties:
+            userId: { type: string }
+            username: { type: string }
+            displayName: { type: [string, 'null'] }
+            email: { type: [string, 'null'] }
+            createdAt: { type: [string, 'null'], format: date-time }
+            isSuspended: { type: boolean }
+            suspendedAt: { type: [string, 'null'], format: date-time }
+            suspendedBy: { type: [string, 'null'] }
+            suspensionReason: { type: [string, 'null'] }
+        servers:
+          type: [array, 'null']
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              iconUrl: { type: [string, 'null'] }
+              isOwner: { type: boolean }
+              joinedAt: { type: [string, 'null'], format: date-time }
+              memberCount: { type: integer }
+              isSuspended: { type: boolean }
+        activity:
+          type: [object, 'null']
+          properties:
+            from: { type: string, format: date-time }
+            to: { type: string, format: date-time }
+            messages: { type: integer }
+            deletedMessages: { type: integer }
+            channels: { type: integer }
+            directMessages: { type: integer }
+            lastMessageAt: { type: [string, 'null'], format: date-time }
+        moderation:
+          oneOf: [{ $ref: '#/components/schemas/ModerationHistory' }, { type: 'null' }]
+        reports: { $ref: '#/components/schemas/CaseReports' }
+    ServerCaseFile:
+      type: object
+      required: [serverId, generatedAt, partial, server, activity, moderation, reports]
+      properties:
+        serverId: { type: string, format: uuid }
+        generatedAt: { type: string, format: date-time }
+        partial: { type: boolean }
+        server:
+          type: object
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            description: { type: [string, 'null'] }
+            ownerId: { type: string }
+            iconUrl: { type: [string, 'null'] }
+            memberCount: { type: integer }
+            boostLevel: { type: integer, minimum: 0, maximum: 3 }
+            createdAt: { type: [string, 'null'], format: date-time }
+            isSuspended: { type: boolean }
+            suspendedAt: { type: [string, 'null'], format: date-time }
+            suspendedBy: { type: [string, 'null'] }
+            suspensionReason: { type: [string, 'null'] }
+        activity:
+          type: [object, 'null']
+          description: Lo mismo que GET /api/v1/servers/{serverId}/metrics en JSON.
+        moderation:
+          oneOf: [{ $ref: '#/components/schemas/ModerationHistory' }, { type: 'null' }]
+        reports: { $ref: '#/components/schemas/CaseReports' }
     ServiceId:
       type: string
       enum: [gateway, auth, server-roles, chat, voice, notification, payments]
@@ -618,8 +918,10 @@ components:
       description: >-
         `mention` (te nombraron, o `@everyone`), `dm` (mensaje directo), `thread_reply` (respuesta en un hilo
         donde participás) o `message` (un mensaje cualquiera de un canal o servidor donde pediste `all`). Uno
-        por usuario y mensaje: si caés en varios, gana el primero de esa lista.
-      enum: [mention, dm, thread_reply, message]
+        por usuario y mensaje: si caés en varios, gana el primero de esa lista. `report`: un reporte nuevo del
+        servidor, para sus moderadores (ADR-010); ahí `messageId` es el id del reporte y `channelId` el canal del
+        mensaje reportado (vacío si se reportó a un usuario).
+      enum: [mention, dm, thread_reply, message, report]
     NotificationLevel:
       type: string
       description: >-

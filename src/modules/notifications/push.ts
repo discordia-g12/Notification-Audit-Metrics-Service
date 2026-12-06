@@ -18,6 +18,7 @@ const TITLES: Record<Reason, string> = {
   dm: 'Mensaje directo',
   thread_reply: 'Respuesta en un hilo',
   message: 'Mensaje nuevo',
+  report: 'Reporte nuevo',
 };
 
 export type WebPushSendFn = (
