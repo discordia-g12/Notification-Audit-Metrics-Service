@@ -2,6 +2,8 @@ import type { FastifyInstance } from 'fastify';
 import { sendProblem } from '../../utils/problem';
 import { requireStaffIdentity } from '../metrics/routes';
 import { isValidServerId, resolveServerMetricsRange, type ServerActivityMetrics } from '../metrics/serverMetrics';
+import type { CaseReports } from '../reports/repository';
+import { toReportView } from '../reports/routes';
 import type { ModerationHistory, ModerationHistoryFn, ModerationSubject } from './repository';
 import type {
   CaseAccount,
@@ -20,14 +22,17 @@ const MAX_USER_ID_LENGTH = 255;
 export interface CaseRoutesOptions {
   sources: CaseSources;
   moderationHistory: ModerationHistoryFn;
+  /** Los reportes que recibió un usuario (en cualquier servidor) o los de un servidor (ADR-010). */
+  reports: (subject: ModerationSubject) => Promise<CaseReports>;
   now?: () => Date;
 }
 
-/**
- * Los reportes de usuarios ("Reportar mensaje o usuario") no existen en la plataforma: el expediente lo dice en vez
- * de mostrar una lista vacía, que se leería como "nadie lo reportó".
- */
-const REPORTS_NOT_AVAILABLE = { available: false } as const;
+/** Los reportes como los ve el staff: el resumen, los más recientes y si hay más. */
+export interface CaseReportsView {
+  summary: CaseReports['summary'];
+  items: ReturnType<typeof toReportView>[];
+  hasMore: boolean;
+}
 
 export interface UserCaseFile {
   userId: string;
@@ -38,7 +43,7 @@ export interface UserCaseFile {
   servers: CaseUserServer[] | null;
   activity: CaseUserActivity | null;
   moderation: ModerationHistory | null;
-  reports: typeof REPORTS_NOT_AVAILABLE;
+  reports: CaseReportsView | null;
 }
 
 export interface ServerCaseFile {
@@ -48,16 +53,16 @@ export interface ServerCaseFile {
   server: CaseServer;
   activity: ServerActivityMetrics | null;
   moderation: ModerationHistory | null;
-  reports: typeof REPORTS_NOT_AVAILABLE;
+  reports: CaseReportsView | null;
 }
 
 /**
  * Expedientes de investigación del backoffice (historia optativa): todo lo que la plataforma sabe de un usuario o
- * de un servidor, en una sola respuesta para el staff. Kong exige staff en /api/v1/admin/* y acá se vuelve a
+ * de un servidor, reportes incluidos, en una sola respuesta para el staff. Kong exige staff en /api/v1/admin/* y acá se vuelve a
  * chequear. Solo lectura: las acciones (suspender, reactivar, eliminar) siguen en sus endpoints de siempre.
  */
 export async function caseRoutes(app: FastifyInstance, options: CaseRoutesOptions): Promise<void> {
-  const { sources, moderationHistory } = options;
+  const { sources, moderationHistory, reports } = options;
   const now = options.now ?? (() => new Date());
 
   app.addHook('onRequest', async (_request, reply) => {
@@ -69,6 +74,16 @@ export async function caseRoutes(app: FastifyInstance, options: CaseRoutesOption
       return await moderationHistory(subject);
     } catch (err) {
       log.warn({ err, source: 'audit-db' }, 'cases: no se pudo leer el historial de moderación');
+      return null;
+    }
+  }
+
+  async function reportsOf(subject: ModerationSubject, log: CaseLogger): Promise<CaseReportsView | null> {
+    try {
+      const found = await reports(subject);
+      return { summary: found.summary, items: found.items.map(toReportView), hasMore: found.hasMore };
+    } catch (err) {
+      log.warn({ err, source: 'reports-db' }, 'cases: no se pudieron leer los reportes');
       return null;
     }
   }
@@ -95,21 +110,27 @@ export async function caseRoutes(app: FastifyInstance, options: CaseRoutesOption
       }
       const userId = account.status === 'ok' ? account.data.userId : requested;
 
-      const [servers, activity, moderation] = await Promise.all([
+      const [servers, activity, moderation, userReports] = await Promise.all([
         sources.userServers(userId, request.log),
         sources.userActivity(userId, range.range, request.log),
         history({ userId }, request.log),
+        reportsOf({ userId }, request.log),
       ]);
 
       const file: UserCaseFile = {
         userId,
         generatedAt: now().toISOString(),
-        partial: account.status !== 'ok' || servers.status !== 'ok' || activity.status !== 'ok' || moderation === null,
+        partial:
+          account.status !== 'ok' ||
+          servers.status !== 'ok' ||
+          activity.status !== 'ok' ||
+          moderation === null ||
+          userReports === null,
         account: account.status === 'ok' ? account.data : null,
         servers: servers.status === 'ok' ? servers.data : null,
         activity: activity.status === 'ok' ? activity.data : null,
         moderation,
-        reports: REPORTS_NOT_AVAILABLE,
+        reports: userReports,
       };
       return file;
     },
@@ -139,19 +160,20 @@ export async function caseRoutes(app: FastifyInstance, options: CaseRoutesOption
         return sendProblem(request, reply, 503, 'No se pudo consultar el servidor. Probá de nuevo en un rato.');
       }
 
-      const [activity, moderation] = await Promise.all([
+      const [activity, moderation, serverReports] = await Promise.all([
         sources.serverActivity(serverId, range.range, request.log),
         history({ serverId }, request.log),
+        reportsOf({ serverId }, request.log),
       ]);
 
       const file: ServerCaseFile = {
         serverId,
         generatedAt: now().toISOString(),
-        partial: activity === null || activity.partial || moderation === null,
+        partial: activity === null || activity.partial || moderation === null || serverReports === null,
         server: summary.data,
         activity,
         moderation,
-        reports: REPORTS_NOT_AVAILABLE,
+        reports: serverReports,
       };
       return file;
     },

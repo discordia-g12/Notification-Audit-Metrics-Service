@@ -149,4 +149,5 @@ que vuelve a la versión anterior si no queda sana.
 - [ADR-007: Notificaciones y preferencias](docs/ADR-007-notificaciones-y-preferencias.md) — bandeja, reglas y entrega.
 - [ADR-008: Push](docs/ADR-008-push.md) — Expo y Web Push.
 - [ADR-009: Expedientes](docs/ADR-009-expedientes-de-investigacion.md) — expediente de usuario o servidor para el staff.
+- [ADR-010: Reportes](docs/ADR-010-reportes.md) — reportar mensajes y usuarios, y la cola de los moderadores.
 - [openapi.yaml](docs/openapi.yaml) — contrato HTTP.

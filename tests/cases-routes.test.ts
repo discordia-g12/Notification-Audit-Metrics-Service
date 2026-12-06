@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert';
 import buildApp from '../src/app';
 import type { ModerationHistory, ModerationHistoryFn, ModerationSubject } from '../src/modules/cases';
+import type { CaseReports } from '../src/modules/reports';
 import type { FetchFn } from '../src/modules/metrics';
 import { fakeMonitor } from './status-helpers';
 
@@ -87,6 +88,34 @@ const HISTORY: ModerationHistory = {
   hasMore: false,
 };
 
+const REPORTS: CaseReports = {
+  summary: { total: 2, pending: 1 },
+  items: [
+    {
+      id: 'r1',
+      serverId: SERVER_ID,
+      reporterId: 'auth0|u2',
+      targetType: 'message',
+      targetUserId: 'auth0|u1',
+      message: {
+        id: 'm1',
+        channelId: 'c1',
+        threadId: null,
+        content: 'texto reportado',
+        attachmentCount: 0,
+        createdAt: new Date('2026-12-01T10:00:00.000Z'),
+      },
+      reason: 'insultos',
+      status: 'pending',
+      reviewedBy: null,
+      reviewedAt: null,
+      reviewNote: null,
+      createdAt: new Date('2026-12-01T11:00:00.000Z'),
+    },
+  ],
+  hasMore: false,
+};
+
 /** Todo responde bien; cada test pisa lo que quiere romper. */
 const ok: Record<string, Handler> = {
   'auth.test': (url) =>
@@ -109,6 +138,7 @@ const ok: Record<string, Handler> = {
 async function appWith(
   overrides: Partial<Record<string, Handler>> = {},
   moderationHistory: ModerationHistoryFn = async () => HISTORY,
+  caseReports: (subject: ModerationSubject) => Promise<CaseReports> = async () => REPORTS,
 ) {
   const calls: URL[] = [];
   const handlers = { ...ok, ...overrides };
@@ -131,6 +161,7 @@ async function appWith(
       subjects.push(subject);
       return moderationHistory(subject);
     },
+    caseReports,
   });
   await app.ready();
   return { app, calls, subjects };
@@ -187,7 +218,10 @@ test('expediente de usuario: junta cuenta, servidores, actividad y moderación',
   assert.strictEqual(body.activity.directMessages, 2);
   assert.strictEqual(new Date(body.activity.to).getTime() - new Date(body.activity.from).getTime(), 7 * 86_400_000);
   assert.deepStrictEqual(body.moderation, HISTORY);
-  assert.deepStrictEqual(body.reports, { available: false });
+  assert.deepStrictEqual(body.reports.summary, { total: 2, pending: 1 });
+  assert.strictEqual(body.reports.items[0].reason, 'insultos');
+  assert.strictEqual(body.reports.items[0].message.content, 'texto reportado');
+  assert.strictEqual(body.reports.items[0].createdAt, '2026-12-01T11:00:00.000Z');
   assert.deepStrictEqual(subjects, [{ userId: 'auth0|u1' }]);
   // El id va escapado en las URLs internas
   assert.ok(calls.some((u) => u.host === 'chat.test' && u.pathname === '/internal/metrics/users/auth0%7Cu1'));
@@ -225,6 +259,9 @@ test('expediente de usuario: si una fuente falla, esa parte va en null y sale pa
     async () => {
       throw new Error('db down');
     },
+    async () => {
+      throw new Error('db down');
+    },
   );
   const res = await app.inject({ method: 'GET', url: USER_URL, headers: STAFF });
 
@@ -234,6 +271,7 @@ test('expediente de usuario: si una fuente falla, esa parte va en null y sale pa
   assert.strictEqual(body.account, null);
   assert.strictEqual(body.activity, null);
   assert.strictEqual(body.moderation, null);
+  assert.strictEqual(body.reports, null);
   assert.strictEqual(body.servers.length, 1);
   await app.close();
 });
@@ -261,7 +299,7 @@ test('expediente de servidor: resumen, actividad y moderación', async () => {
   assert.strictEqual(body.activity.messagesSent, 100);
   assert.strictEqual(body.activity.newMembers, 2);
   assert.deepStrictEqual(body.moderation, HISTORY);
-  assert.deepStrictEqual(body.reports, { available: false });
+  assert.deepStrictEqual(body.reports.summary, { total: 2, pending: 1 });
   assert.deepStrictEqual(subjects, [{ serverId: SERVER_ID }]);
   await app.close();
 });

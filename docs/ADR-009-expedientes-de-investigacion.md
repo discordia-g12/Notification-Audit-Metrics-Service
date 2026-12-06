@@ -25,8 +25,8 @@ servicio (`server_audit_logs`).
 - **Respuesta parcial antes que error:** si una fuente falla, esa parte va en `null` con `partial: true`. Las
   excepciones son la cuenta del usuario que Auth no conoce (`404`) y el servidor: si Server-Roles no lo encuentra
   es `404`, y si no responde es `503`, porque sin el servidor no hay nada que investigar.
-- **Reportes:** "Reportar mensaje o usuario" no está implementado. El expediente devuelve
-  `reports: { available: false }` en vez de una lista vacía, que se leería como "nadie lo reportó".
+- **Reportes** (ADR-010): los que recibió el usuario en cualquier servidor, o los del servidor; un resumen (total y
+  pendientes) y los 50 más recientes, con la copia del mensaje reportado.
 - Solo lectura y solo `staff`, chequeado en Kong (`admin-cases`) y de nuevo acá. Suspender, reactivar y eliminar
   siguen en sus endpoints de Auth y Server-Roles; el backoffice los ofrece desde el expediente.
 - Sin caché: el staff abre un expediente para decidir, y tiene que ver el estado actual.

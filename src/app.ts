@@ -21,6 +21,15 @@ import {
   type FetchFn,
 } from './modules/metrics';
 import { CaseSources, caseRoutes, pgModerationHistory, type ModerationHistoryFn } from './modules/cases';
+import {
+  PgReportStore,
+  ReportSources,
+  caseReports,
+  reportNotifier,
+  reportRoutes,
+  type CaseReports,
+  type ReportStore,
+} from './modules/reports';
 import { createStatusMonitor, statusRoutes, type StatusSource } from './modules/status';
 import {
   initAuditDatabase,
@@ -40,6 +49,7 @@ import {
   purgeOldNotifications,
   RETENTION_INTERVAL_MS,
 } from './modules/notifications';
+import type { Notification } from './modules/notifications/types';
 import { createDatabaseCheck } from './utils/db-check';
 
 const READYZ_TIMEOUT_MS = 2000;
@@ -77,6 +87,10 @@ export interface BuildAppOptions {
   metricsTimeoutMs?: number;
   /** Reemplaza la lectura del historial de moderación de los expedientes en Postgres (tests). */
   moderationHistory?: ModerationHistoryFn;
+  /** Reemplaza la lectura de los reportes de un expediente en Postgres (tests). */
+  caseReports?: (subject: { userId: string } | { serverId: string }) => Promise<CaseReports>;
+  /** Reemplaza el store de reportes en Postgres (tests). */
+  reportStore?: ReportStore;
 }
 
 function buildApp(options: BuildAppOptions = {}): FastifyInstance {
@@ -160,6 +174,7 @@ function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       fetchFn: options.metricsFetch,
     }),
     moderationHistory: options.moderationHistory ?? pgModerationHistory(pool),
+    reports: options.caseReports ?? ((subject) => caseReports(pool, subject)),
   });
 
   // Antes que el monitor: si una migración falla, ready() rechaza, el listen no ocurre y el contenedor no
@@ -204,6 +219,28 @@ function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     fetchFn: options.pushFetch,
   });
   if (vapid && !push.webEnabled) notificationLog.warn('notifications: VAPID inválido, push web apagado');
+  // Después de guardar en la bandeja: inbox y push en paralelo, ninguno espera al otro ni toca la bandeja
+  const deliverNotifications = (created: Notification[]) => {
+    void inbox.publish(created).then((failed) => {
+      if (failed > 0) notificationLog.warn({ failed }, 'notifications: no se pudo avisar por el inbox de Chat');
+    });
+    void push.send(created).then((result) => {
+      if (result.failed > 0) notificationLog.warn(result, 'notifications: push con fallas');
+    });
+  };
+
+  // Reportes de mensajes y usuarios (historia #62, ADR-010): los moderadores reciben el aviso por la bandeja
+  const reportSources = new ReportSources({
+    serverRolesUrl: coreServiceUrl,
+    chatEngineUrl: metricsConfig.chatEngineUrl,
+    timeoutMs: options.metricsTimeoutMs ?? METRICS_SOURCE_TIMEOUT_MS,
+    fetchFn: options.metricsFetch,
+  });
+  app.register(reportRoutes, {
+    store: options.reportStore ?? new PgReportStore(pool),
+    sources: reportSources,
+    notifyModerators: reportNotifier({ pool, sources: reportSources, deliver: deliverNotifications }),
+  });
   const serverRolesUrl = env.SERVER_ROLES_URL || 'http://server-roles-service:8080';
   const notificationConsumer =
     options.notificationConsumer ??
@@ -218,15 +255,7 @@ function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           memberIds: serverMemberIds({ serverRolesUrl }),
           roleMemberIds: roleMemberIds({ serverRolesUrl }),
           channelViewerIds: channelViewerIds({ serverRolesUrl }),
-          // Después de guardar en la bandeja: inbox y push en paralelo, ninguno espera al otro ni toca la bandeja
-          deliver: (created) => {
-            void inbox.publish(created).then((failed) => {
-              if (failed > 0) notificationLog.warn({ failed }, 'notifications: no se pudo avisar por el inbox de Chat');
-            });
-            void push.send(created).then((result) => {
-              if (result.failed > 0) notificationLog.warn(result, 'notifications: push con fallas');
-            });
-          },
+          deliver: deliverNotifications,
         }));
 
   // Retención de la bandeja: al arrancar y cada 6 h. Si falla, se reintenta en la próxima vuelta.
