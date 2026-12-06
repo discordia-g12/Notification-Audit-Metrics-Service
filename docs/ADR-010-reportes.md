@@ -26,7 +26,13 @@ pendiente de la misma persona (CA 2). El expediente del backoffice (ADR-009) mue
   el inbox de Chat y el push, igual que los demás avisos. No pasa por las preferencias de notificación: es parte de
   moderar. En ese aviso `messageId` es el id del reporte y `channelId` el canal del mensaje (`''` si se reportó a un
   usuario); abrirlo lleva a la cola de reportes. Si el aviso falla, el reporte queda igual en la cola.
-- No se avisa al reportado ni se le muestra quién lo reportó.
+- No se avisa al reportado ni se le muestra quién lo reportó. Si el reportado modera, tampoco le llega el aviso, no ve
+  esos reportes en la cola (ni cuentan en sus pendientes) y no los puede revisar (`404`, como si no existieran): los
+  revisa otro moderador o el dueño.
+- **Abuso:** hasta 10 reportes por persona y servidor cada 10 minutos; después, `429` con `Retry-After`. Frena que un
+  miembro inunde de avisos a los moderadores (el rate limiting de Kong es por IP y más amplio).
+- **Riesgo aceptado:** un moderador ve la copia de un mensaje reportado aunque no tenga acceso a ese canal privado.
+  Revisar exige ver qué se reportó, y quien modera ya puede actuar sobre el autor.
 
 ## Alternativas descartadas
 

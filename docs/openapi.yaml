@@ -261,9 +261,16 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/Problem' }
         '409': { $ref: '#/components/responses/Problem' }
+        '429':
+          description: Demasiados reportes seguidos (10 cada 10 minutos por persona y servidor)
+          headers:
+            Retry-After: { schema: { type: integer } }
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '503': { $ref: '#/components/responses/Problem' }
     get:
-      summary: Cola de reportes del servidor (moderadores)
+      summary: Cola de reportes del servidor (moderadores; no incluye los reportes sobre quien la pide)
       security: [{ bearer: [] }]
       parameters:
         - { name: serverId, in: path, required: true, schema: { type: string, format: uuid } }

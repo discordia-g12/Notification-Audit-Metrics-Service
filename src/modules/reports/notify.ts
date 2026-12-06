@@ -8,7 +8,7 @@ import type { Report } from './types';
 const PREVIEW_MAX = 140;
 
 /**
- * Avisa de un reporte nuevo a los moderadores del servidor (CA 1), menos a quien reportó: un aviso con motivo
+ * Avisa de un reporte nuevo a los moderadores del servidor (CA 1), menos a quien reportó y al reportado: un aviso con motivo
  * `report` en la bandeja de cada uno y, después, el inbox de Chat y el push (`deliver`). El preview es el motivo.
  */
 export function reportNotifier(deps: {
@@ -19,7 +19,8 @@ export function reportNotifier(deps: {
   return async (report) => {
     const moderators = await deps.sources.moderatorIds(report.serverId);
     if (moderators.status !== 'ok') throw new Error(`moderator-ids: ${moderators.status}`);
-    const recipients = moderators.data.filter((id) => id !== report.reporterId);
+    // Ni quien reportó ni el reportado (si modera): no se entera de quién lo reportó ni revisa su propio reporte
+    const recipients = moderators.data.filter((id) => id !== report.reporterId && id !== report.targetUserId);
     const created = await insertNotifications(
       deps.pool,
       recipients.map((userId) => ({

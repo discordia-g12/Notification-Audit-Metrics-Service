@@ -64,13 +64,26 @@ export interface ReportStore {
   /** DuplicateReportError si ya tiene uno pendiente sobre lo mismo (CA 2). */
   create(report: NewReport): Promise<Report>;
   findPending(serverId: string, reporterId: string, targetType: ReportTargetType, targetKey: string): Promise<Report | null>;
-  list(serverId: string, options: { status: ReportStatus | null; limit: number; before?: string }): Promise<ReportPage>;
-  /** null si no existe en ese servidor; el reporte tal como quedó si ya estaba revisado (sin cambiarlo). */
+  /** `viewerId`: los reportes sobre quien mira no se le muestran (ni cuentan como pendientes). */
+  list(serverId: string, options: ListOptions): Promise<ReportPage>;
+  /** Cuántos reportes hizo alguien en el servidor desde `since` (límite contra el abuso de avisos). */
+  countRecent(serverId: string, reporterId: string, since: Date): Promise<number>;
+  /**
+   * null si no existe en ese servidor o si es sobre quien revisa (nadie revisa sus propios reportes); el reporte tal
+   * como quedó si ya estaba revisado (sin cambiarlo).
+   */
   review(
     serverId: string,
     id: string,
     change: { status: Exclude<ReportStatus, 'pending'>; reviewerId: string; note: string | null },
   ): Promise<{ report: Report; changed: boolean } | null>;
+}
+
+export interface ListOptions {
+  status: ReportStatus | null;
+  limit: number;
+  before?: string;
+  viewerId?: string;
 }
 
 export interface ReportPage {
@@ -125,9 +138,25 @@ export class PgReportStore implements ReportStore {
     return rows[0] ? toReport(rows[0]) : null;
   }
 
-  async list(serverId: string, options: { status: ReportStatus | null; limit: number; before?: string }) {
+  async countRecent(serverId: string, reporterId: string, since: Date) {
+    const { rows } = await this.pool.query<{ count: string }>(
+      `SELECT count(*) FROM reports WHERE server_id = $1 AND reporter_id = $2 AND created_at > $3`,
+      [serverId, reporterId, since],
+    );
+    return Number(rows[0].count);
+  }
+
+  async list(serverId: string, options: ListOptions) {
     const params: unknown[] = [serverId, options.limit + 1];
     const filters = ['server_id = $1'];
+    const pendingParams: unknown[] = [serverId];
+    let pendingFilter = '';
+    if (options.viewerId) {
+      params.push(options.viewerId);
+      filters.push(`target_user_id <> $${params.length}`);
+      pendingParams.push(options.viewerId);
+      pendingFilter = ' AND target_user_id <> $2';
+    }
     if (options.status) {
       params.push(options.status);
       filters.push(`status = $${params.length}`);
@@ -144,8 +173,8 @@ export class PgReportStore implements ReportStore {
         params,
       ),
       this.pool.query<{ count: string }>(
-        `SELECT count(*) FROM reports WHERE server_id = $1 AND status = 'pending'`,
-        [serverId],
+        `SELECT count(*) FROM reports WHERE server_id = $1 AND status = 'pending'${pendingFilter}`,
+        pendingParams,
       ),
     ]);
     const items = page.rows.slice(0, options.limit).map(toReport);
@@ -164,15 +193,15 @@ export class PgReportStore implements ReportStore {
     if (!UUID_RE.test(id)) return null;
     const updated = await this.pool.query<ReportRow>(
       `UPDATE reports SET status = $3, reviewed_by = $4, reviewed_at = now(), review_note = $5
-        WHERE id = $1 AND server_id = $2 AND status = 'pending'
+        WHERE id = $1 AND server_id = $2 AND status = 'pending' AND target_user_id <> $4
         RETURNING ${COLUMNS}`,
       [id, serverId, change.status, change.reviewerId, change.note],
     );
     if (updated.rows[0]) return { report: toReport(updated.rows[0]), changed: true };
-    const current = await this.pool.query<ReportRow>(`SELECT ${COLUMNS} FROM reports WHERE id = $1 AND server_id = $2`, [
-      id,
-      serverId,
-    ]);
+    const current = await this.pool.query<ReportRow>(
+      `SELECT ${COLUMNS} FROM reports WHERE id = $1 AND server_id = $2 AND target_user_id <> $3`,
+      [id, serverId, change.reviewerId],
+    );
     return current.rows[0] ? { report: toReport(current.rows[0]), changed: false } : null;
   }
 }

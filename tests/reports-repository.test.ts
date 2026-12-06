@@ -111,6 +111,21 @@ describe('PgReportStore', () => {
 
     assert.strictEqual((await store.list(SERVER, { status: null, limit: 50 })).items.length, 3);
     assert.strictEqual((await store.list(SERVER, { status: 'resolved', limit: 50 })).items[0].id, a.id);
+
+    // Quien es el reportado no ve los suyos (ni cuentan como pendientes para él)
+    const asU2 = await store.list(SERVER, { status: 'pending', limit: 50, viewerId: 'u2' });
+    assert.deepStrictEqual(asU2.items.map((r) => r.targetUserId), ['u3']);
+    assert.strictEqual(asU2.pendingCount, 1);
+  });
+
+  it('nadie revisa un reporte sobre sí mismo; cuenta los reportes recientes de cada uno', async () => {
+    const aboutMod = await store.create(userReport('ana', 'mod'));
+    assert.strictEqual(await store.review(SERVER, aboutMod.id, { status: 'dismissed', reviewerId: 'mod', note: null }), null);
+    assert.strictEqual((await store.review(SERVER, aboutMod.id, { status: 'resolved', reviewerId: 'owner', note: null }))?.changed, true);
+
+    await store.create(userReport('ana', 'otro'));
+    assert.strictEqual(await store.countRecent(SERVER, 'ana', new Date(Date.now() - 60_000)), 2);
+    assert.strictEqual(await store.countRecent(SERVER, 'beto', new Date(Date.now() - 60_000)), 0);
   });
 
   it('expediente: los que recibió un usuario en cualquier servidor, y los de un servidor', async () => {
@@ -138,5 +153,18 @@ describe('PgReportStore', () => {
     assert.strictEqual(delivered[0].messageId, created.id);
     assert.strictEqual(delivered[0].channelId, 'general');
     assert.strictEqual(delivered[0].preview, 'insultos');
+  });
+
+  it('al moderador reportado no le llega el aviso (no se entera de quién lo reportó)', async () => {
+    const created = await store.create(userReport('ana', 'mod'));
+    const delivered: Notification[] = [];
+    const sources = {
+      moderatorIds: async () => ({ status: 'ok' as const, data: ['owner', 'mod'] }),
+    } as unknown as ReportSources;
+
+    await reportNotifier({ pool, sources, deliver: (n) => delivered.push(...n) })(created);
+
+    assert.deepStrictEqual(delivered.map((n) => n.userId), ['owner']);
+    assert.strictEqual(delivered[0].channelId, '');
   });
 });

@@ -14,6 +14,9 @@ import {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_ID_LENGTH = 255;
 const DEFAULT_PAGE = 50;
+/** Hasta 10 reportes por persona y servidor cada 10 minutos: alcanza de sobra y frena que se inunde a los moderadores de avisos. */
+export const REPORTS_PER_WINDOW = 10;
+export const REPORT_WINDOW_MS = 10 * 60 * 1000;
 const MAX_PAGE = 100;
 
 export interface ReportRoutesOptions {
@@ -149,6 +152,11 @@ export async function reportRoutes(app: FastifyInstance, options: ReportRoutesOp
         return sendProblem(request, reply, 409, duplicateDetail);
       }
 
+      if ((await store.countRecent(serverId, reporterId, new Date(Date.now() - REPORT_WINDOW_MS))) >= REPORTS_PER_WINDOW) {
+        reply.header('retry-after', String(REPORT_WINDOW_MS / 1000));
+        return sendProblem(request, reply, 429, 'Hiciste muchos reportes seguidos. Probá de nuevo en unos minutos.');
+      }
+
       let report: Report;
       try {
         report = await store.create({ serverId, reporterId, targetType, targetUserId, message, reason });
@@ -208,6 +216,8 @@ export async function reportRoutes(app: FastifyInstance, options: ReportRoutesOp
         status: rawStatus === 'all' ? null : (rawStatus as ReportStatus),
         limit,
         before: request.query?.before,
+        // Un moderador reportado no ve los reportes sobre él (ni quién lo reportó)
+        viewerId: userId,
       });
       return { ...page, items: page.items.map(toReportView) };
     },
@@ -236,6 +246,7 @@ export async function reportRoutes(app: FastifyInstance, options: ReportRoutesOp
         reviewerId: userId,
         note: note || null,
       });
+      // También 404 si el reporte es sobre quien revisa: no lo puede ver ni descartar
       if (!result) return sendProblem(request, reply, 404, 'Report not found');
       if (!result.changed) return sendProblem(request, reply, 409, 'Ese reporte ya fue revisado.');
       return toReportView(result.report);

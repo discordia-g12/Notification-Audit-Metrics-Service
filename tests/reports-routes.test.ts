@@ -35,7 +35,7 @@ class MemoryStore implements ReportStore {
       reviewedBy: null,
       reviewedAt: null,
       reviewNote: null,
-      createdAt: new Date(Date.UTC(2026, 11, 6, 12, 0, this.seq)),
+      createdAt: new Date(Date.now() + this.seq),
     };
     this.reports.push(created);
     return created;
@@ -54,20 +54,25 @@ class MemoryStore implements ReportStore {
     );
   }
 
-  async list(serverId: string, options: { status: ReportStatus | null; limit: number }): Promise<ReportPage> {
-    const items = this.reports
-      .filter((r) => r.serverId === serverId && (!options.status || r.status === options.status))
+  async countRecent(serverId: string, reporterId: string, since: Date) {
+    return this.reports.filter((r) => r.serverId === serverId && r.reporterId === reporterId && r.createdAt > since).length;
+  }
+
+  async list(serverId: string, options: { status: ReportStatus | null; limit: number; viewerId?: string }): Promise<ReportPage> {
+    const visible = this.reports.filter((r) => r.serverId === serverId && r.targetUserId !== options.viewerId);
+    const items = visible
+      .filter((r) => !options.status || r.status === options.status)
       .reverse()
       .slice(0, options.limit);
     return {
       items,
-      pendingCount: this.reports.filter((r) => r.serverId === serverId && r.status === 'pending').length,
+      pendingCount: visible.filter((r) => r.status === 'pending').length,
       nextCursor: null,
     };
   }
 
   async review(serverId: string, id: string, change: { status: 'resolved' | 'dismissed'; reviewerId: string; note: string | null }) {
-    const report = this.reports.find((r) => r.id === id && r.serverId === serverId);
+    const report = this.reports.find((r) => r.id === id && r.serverId === serverId && r.targetUserId !== change.reviewerId);
     if (!report) return null;
     if (report.status !== 'pending') return { report, changed: false };
     Object.assign(report, { status: change.status, reviewedBy: change.reviewerId, reviewedAt: new Date(), reviewNote: change.note });
@@ -326,5 +331,62 @@ test('PATCH: un moderador resuelve o descarta; un reporte ya revisado es 409', a
     payload: { status: 'dismissed' },
   });
   assert.strictEqual(missing.statusCode, 404);
+  await app.close();
+});
+
+test('un moderador reportado no ve los reportes sobre él ni los puede revisar', async () => {
+  const { app, store } = await appWith();
+  await report(app, 'ana', { targetType: 'user', userId: 'mod', reason: 'abusa del ban' });
+  await report(app, 'ana', { targetType: 'user', userId: 'beto', reason: 'spam' });
+  const aboutMod = store.reports[0].id;
+
+  const queue = (await app.inject({ method: 'GET', url: URL_BASE, headers: as('mod') })).json();
+  assert.deepStrictEqual(queue.items.map((r: { targetUserId: string }) => r.targetUserId), ['beto']);
+  assert.strictEqual(queue.pendingCount, 1);
+
+  const own = await app.inject({
+    method: 'PATCH',
+    url: `${URL_BASE}/${aboutMod}`,
+    headers: as('mod'),
+    payload: { status: 'dismissed' },
+  });
+  assert.strictEqual(own.statusCode, 404);
+  assert.strictEqual(store.reports[0].status, 'pending');
+
+  // El dueño sí lo ve y lo revisa
+  const byOwner = await app.inject({
+    method: 'PATCH',
+    url: `${URL_BASE}/${aboutMod}`,
+    headers: as('owner'),
+    payload: { status: 'resolved' },
+  });
+  assert.strictEqual(byOwner.statusCode, 200);
+  await app.close();
+});
+
+test('429 después de 10 reportes seguidos de la misma persona en el servidor', async () => {
+  const { app, store } = await appWith();
+  for (let i = 0; i < 10; i++) {
+    store.reports.push({
+      id: `00000000-0000-4000-8000-0000000001${String(i).padStart(2, '0')}`,
+      serverId: SERVER,
+      reporterId: 'ana',
+      targetType: 'user',
+      targetUserId: `u${i}`,
+      message: null,
+      reason: 'x',
+      status: 'pending',
+      reviewedBy: null,
+      reviewedAt: null,
+      reviewNote: null,
+      createdAt: new Date(),
+    });
+  }
+  const res = await report(app, 'ana', { targetType: 'user', userId: 'beto', reason: 'uno más' });
+  assert.strictEqual(res.statusCode, 429);
+  assert.ok(res.headers['retry-after']);
+  assert.strictEqual(store.reports.length, 10);
+  // Otra persona sí puede
+  assert.strictEqual((await report(app, 'beto', { targetType: 'user', userId: 'ana', reason: 'x' })).statusCode, 201);
   await app.close();
 });
