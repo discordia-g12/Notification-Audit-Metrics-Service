@@ -50,6 +50,7 @@ test('runMigrations: aplica las del servicio una sola vez', async () => {
     'notifications',
     'push_devices',
     'push_settings',
+    'reports',
     'schema_migrations',
   ]);
   assert.strictEqual(logger.lines.filter((l) => l.msg === 'migración aplicada').length, MIGRATIONS.length);
