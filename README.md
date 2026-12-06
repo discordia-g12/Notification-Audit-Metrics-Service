@@ -72,7 +72,8 @@ curl -H 'X-User-Id: auth0|local' localhost:3000/api/v1/notifications
 | `RABBITMQ_MESSAGE_QUEUE` | `notification_message_events` | Cola de notificaciones |
 | `SERVER_ROLES_URL` | `http://server-roles-service:8080` | Server-Roles: permisos, miembros y visibilidad de canales. Si está definida, también la usan las métricas de un servidor |
 | `CORE_SERVICE_URL` | `http://localhost:8002` | Server-Roles para las métricas globales, y para las de un servidor si no hay `SERVER_ROLES_URL` |
-| `CHAT_ENGINE_URL` | `http://localhost:3000` | Chat: métricas de mensajes y avisos en vivo |
+| `CHAT_ENGINE_URL` | `http://localhost:3000` | Chat: métricas de mensajes, actividad de un usuario y avisos en vivo |
+| `AUTH_SERVICE_URL` | `http://localhost:8001` | Auth-User: la cuenta del usuario en los expedientes del backoffice |
 | `INTERNAL_API_TOKEN` | (vacío) | Secreto compartido con Chat para `/internal/inbox/events` |
 | `STATUS_GATEWAY_URL` | (vacío) | Base de Kong para sondear el estado. Sin ella, lo que se sondea vía Kong queda `unknown` |
 | `STATUS_TLS_INSECURE` | `false` | `true` no verifica el certificado, solo en las sondas |
@@ -81,7 +82,7 @@ curl -H 'X-User-Id: auth0|local' localhost:3000/api/v1/notifications
 | `EXPO_ACCESS_TOKEN` | (vacío) | Solo si el proyecto de Expo exige push autenticado |
 | `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, `VAPID_SUBJECT` | (vacío) | Push web (`npx web-push generate-vapid-keys`). Si falta alguna, queda apagado |
 
-Un valor inválido en las `STATUS_*`, `CHAT_ENGINE_URL` o `CORE_SERVICE_URL` corta el arranque.
+Un valor inválido en las `STATUS_*`, `CHAT_ENGINE_URL`, `CORE_SERVICE_URL` o `AUTH_SERVICE_URL` corta el arranque.
 
 ## Tests
 
@@ -147,4 +148,5 @@ que vuelve a la versión anterior si no queda sana.
 - [ADR-006: Exportación de métricas a CSV](docs/ADR-006-exportacion-metricas-csv.md).
 - [ADR-007: Notificaciones y preferencias](docs/ADR-007-notificaciones-y-preferencias.md) — bandeja, reglas y entrega.
 - [ADR-008: Push](docs/ADR-008-push.md) — Expo y Web Push.
+- [ADR-009: Expedientes](docs/ADR-009-expedientes-de-investigacion.md) — expediente de usuario o servidor para el staff.
 - [openapi.yaml](docs/openapi.yaml) — contrato HTTP.

@@ -1,6 +1,6 @@
 import Fastify, { FastifyInstance } from 'fastify';
 import { Pool } from 'pg';
-import { loadMetricsConfig } from './config/metrics';
+import { loadAuthServiceUrl, loadMetricsConfig } from './config/metrics';
 import { loadStatusConfig } from './config/status';
 import { MIGRATIONS } from './db/migrations';
 import { runMigrations } from './db/migrate';
@@ -20,6 +20,7 @@ import {
   metricsRoutes,
   type FetchFn,
 } from './modules/metrics';
+import { CaseSources, caseRoutes, pgModerationHistory, type ModerationHistoryFn } from './modules/cases';
 import { createStatusMonitor, statusRoutes, type StatusSource } from './modules/status';
 import {
   initAuditDatabase,
@@ -74,6 +75,8 @@ export interface BuildAppOptions {
   metricsFetch?: FetchFn;
   /** Timeout de cada consulta de métricas (tests; default METRICS_SOURCE_TIMEOUT_MS). */
   metricsTimeoutMs?: number;
+  /** Reemplaza la lectura del historial de moderación de los expedientes en Postgres (tests). */
+  moderationHistory?: ModerationHistoryFn;
 }
 
 function buildApp(options: BuildAppOptions = {}): FastifyInstance {
@@ -128,6 +131,9 @@ function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.register(statusRoutes, { monitor: statusMonitor, incidents: activeIncidents });
   app.register(incidentRoutes, { store: incidentStore, activeIncidents });
+  const coreServiceUrl = options.env?.CORE_SERVICE_URL
+    ? metricsConfig.coreServiceUrl
+    : (env.SERVER_ROLES_URL ?? metricsConfig.coreServiceUrl);
   app.register(metricsRoutes, {
     sources: new MetricsSources({
       ...metricsConfig,
@@ -137,13 +143,23 @@ function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     cache: new MetricsCache({ ttlMs: METRICS_CACHE_TTL_MS, maxEntries: METRICS_CACHE_MAX_ENTRIES }),
     serverConfig: {
       chatEngineUrl: metricsConfig.chatEngineUrl,
-      coreServiceUrl: options.env?.CORE_SERVICE_URL
-        ? metricsConfig.coreServiceUrl
-        : (env.SERVER_ROLES_URL ?? metricsConfig.coreServiceUrl),
+      coreServiceUrl,
       timeoutMs: options.metricsTimeoutMs ?? METRICS_SOURCE_TIMEOUT_MS,
       fetchFn: options.metricsFetch,
     },
     serverCacheOptions: { ttlMs: METRICS_CACHE_TTL_MS, maxEntries: METRICS_CACHE_MAX_ENTRIES },
+  });
+
+  // Expedientes del backoffice: Auth (cuenta), Server-Roles (servidores), Chat (actividad) y el registro de auditoría
+  app.register(caseRoutes, {
+    sources: new CaseSources({
+      authServiceUrl: loadAuthServiceUrl(env),
+      coreServiceUrl,
+      chatEngineUrl: metricsConfig.chatEngineUrl,
+      timeoutMs: options.metricsTimeoutMs ?? METRICS_SOURCE_TIMEOUT_MS,
+      fetchFn: options.metricsFetch,
+    }),
+    moderationHistory: options.moderationHistory ?? pgModerationHistory(pool),
   });
 
   // Antes que el monitor: si una migración falla, ready() rechaza, el listen no ocurre y el contenedor no

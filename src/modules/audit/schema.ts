@@ -20,6 +20,8 @@ export async function initAuditDatabase(pool: Pool): Promise<void> {
     CREATE INDEX IF NOT EXISTS idx_audit_server_category ON server_audit_logs (server_id, category);
     CREATE INDEX IF NOT EXISTS idx_audit_server_action ON server_audit_logs (server_id, action);
     CREATE INDEX IF NOT EXISTS idx_audit_server_actor ON server_audit_logs (server_id, actor_id);
+    -- Expediente de un usuario en el backoffice: las sanciones que recibió, en cualquier servidor
+    CREATE INDEX IF NOT EXISTS idx_audit_target ON server_audit_logs (target_id, created_at DESC);
   `;
 
   await pool.query(ddl);
