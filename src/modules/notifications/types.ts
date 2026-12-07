@@ -1,8 +1,11 @@
 /**
  * Por qué se le avisa a alguien. Si cae en varios, gana el primero de esta lista (uno por usuario).
  * `message`: un mensaje cualquiera de un canal o servidor donde pidió el nivel `all`.
+ * `report`: un reporte nuevo del servidor, a sus moderadores (ADR-010). No pasa por las preferencias ni por los
+ * mensajes de Chat: `messageId` es el id del reporte y `channelId` el canal del mensaje reportado ('' si se
+ * reportó a un usuario).
  */
-export const REASONS = ['mention', 'dm', 'thread_reply', 'message'] as const;
+export const REASONS = ['mention', 'dm', 'thread_reply', 'message', 'report'] as const;
 export type Reason = (typeof REASONS)[number];
 
 export const LEVELS = ['all', 'mentions', 'none'] as const;

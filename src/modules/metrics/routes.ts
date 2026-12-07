@@ -18,7 +18,7 @@ export interface MetricsRoutesOptions {
 }
 
 /** Sin X-User-Id no hay identidad (Kong la pone desde el token): 401 antes de mirar el rol. */
-async function requireStaffIdentity(request: FastifyRequest, reply: FastifyReply): Promise<void> {
+export async function requireStaffIdentity(request: FastifyRequest, reply: FastifyReply): Promise<void> {
   const id = request.headers['x-user-id'];
   if (typeof id !== 'string' || id.length === 0 || id.length > 255) {
     await sendProblem(request, reply, 401, 'Unauthorized: missing user identity');

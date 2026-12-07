@@ -139,4 +139,49 @@ export const MIGRATIONS: readonly Migration[] = [
       );
     `,
   },
+  {
+    // Reportes de mensajes y usuarios (historia #62, ADR-010). Tabla nueva y el motivo `report` en la bandeja: la
+    // imagen anterior ignora la tabla y lee estas filas como cualquier otro aviso.
+    id: '005_reports',
+    sql: `
+      CREATE TABLE reports (
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+        server_id text NOT NULL,
+        reporter_id text NOT NULL,
+        target_type text NOT NULL CHECK (target_type IN ('message', 'user')),
+        -- El autor del mensaje, o el usuario reportado
+        target_user_id text NOT NULL,
+        -- Copia del mensaje al reportarlo: los moderadores lo ven aunque después se edite o se borre
+        message_id text,
+        channel_id text,
+        thread_id text,
+        message_content varchar(4000) NOT NULL DEFAULT '',
+        message_attachment_count integer NOT NULL DEFAULT 0,
+        message_created_at timestamptz(3),
+        reason varchar(500) NOT NULL CHECK (char_length(btrim(reason)) >= 1),
+        status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'resolved', 'dismissed')),
+        reviewed_by text,
+        reviewed_at timestamptz(3),
+        review_note varchar(500),
+        created_at timestamptz(3) NOT NULL DEFAULT now(),
+        CHECK ((target_type = 'message') = (message_id IS NOT NULL)),
+        CHECK ((status = 'pending') = (reviewed_at IS NULL)),
+        CHECK ((status = 'pending') = (reviewed_by IS NULL))
+      );
+
+      -- CA 2: un solo reporte pendiente por persona sobre el mismo mensaje o usuario del servidor. Lo garantiza la
+      -- base, así dos envíos simultáneos no crean dos
+      CREATE UNIQUE INDEX reports_pending_unique_idx
+        ON reports (server_id, reporter_id, target_type, (COALESCE(message_id, target_user_id)))
+        WHERE status = 'pending';
+      -- La cola de los moderadores (por estado, del más nuevo al más viejo)
+      CREATE INDEX reports_server_idx ON reports (server_id, status, created_at DESC, id DESC);
+      -- Expediente de un usuario en el backoffice: los reportes que recibió
+      CREATE INDEX reports_target_idx ON reports (target_user_id, created_at DESC);
+
+      ALTER TABLE notifications DROP CONSTRAINT notifications_reason_check;
+      ALTER TABLE notifications ADD CONSTRAINT notifications_reason_check
+        CHECK (reason IN ('thread_reply', 'mention', 'dm', 'message', 'report'));
+    `,
+  },
 ];

@@ -7,6 +7,7 @@ const TITLES = new Map<number, string>([
   [404, 'Not Found'],
   [409, 'Conflict'],
   [415, 'Unsupported Media Type'],
+  [429, 'Too Many Requests'],
   [500, 'Internal Server Error'],
   [503, 'Service Unavailable'],
 ]);
